@@ -1,0 +1,33 @@
+{
+  "name": "sequent",
+  "private": true,
+  "author": "Team ST (Freskim Qetaj, Ardit Haklaj)",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node --env-file-if-exists=.env start.mjs",
+    "test": "node --test",
+    "setup": "node scripts/setup.mjs",
+    "demo": "node --env-file-if-exists=.env scripts/demo.mjs --record",
+    "browser": "node scripts/demo.mjs",
+    "format": "prettier --write \"*.mjs\" app.js style.css package.json \"test/*.mjs\" \"scripts/*.mjs\"",
+    "check": "prettier --check \"*.mjs\" app.js style.css package.json \"test/*.mjs\" \"scripts/*.mjs\" && npm test",
+    "wallet": "node scripts/wallet.mjs",
+    "testnet:registry": "docker compose -f docker-compose.testnet.yml up -d",
+    "testnet": "node --env-file-if-exists=.env --env-file=testnet.env start.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/eng": "^1.0.0",
+    "ethers": "^6.16.0",
+    "pdf-parse": "^2.4.5",
+    "pdfkit": "^0.21.0",
+    "qrcode": "^1.5.4",
+    "tesseract.js": "^7.0.0"
+  },
+  "devDependencies": {
+    "playwright": "^1.66.0",
+    "prettier": "^3.9.6"
+  }
+}
