@@ -1,0 +1,9 @@
+services:
+  registry-api:
+    network_mode: host
+    ports: !reset []
+    environment:
+      DCAP__BlockchainUrl: http://127.0.0.1:8545/
+  ethereum:
+    network_mode: host
+    ports: !reset []

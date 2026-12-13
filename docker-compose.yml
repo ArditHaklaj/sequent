@@ -1,0 +1,32 @@
+name: sequent
+
+services:
+  registry-api:
+    image: ghcr.io/compellio/dcap-web:latest
+    depends_on: [ethereum]
+    ports:
+      - "127.0.0.1:6060:8080"
+    environment:
+      # Local Anvil test account. Publicly known; never use with real funds.
+      DCAP__PrivateKey: 0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80
+      DCAP__BlockchainUrl: http://ethereum:8545/
+      DCAP__BlockchainId: 31337
+      DCAP__UriPrefix: https://registry.example.com/
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - registry-data:/data
+
+  ethereum:
+    image: ghcr.io/foundry-rs/foundry:stable
+    entrypoint: ["anvil"]
+    command: ["--host", "0.0.0.0", "--state", "/state/anvil.json", "--preserve-historical-states"]
+    stop_grace_period: 30s
+    user: root
+    ports:
+      - "127.0.0.1:8545:8545"
+    volumes:
+      - anvil-state:/state
+
+volumes:
+  registry-data:
+  anvil-state:
