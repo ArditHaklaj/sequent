@@ -1,0 +1,20 @@
+# Etherlink Shadownet: a public test network. Coins have no value. Run with npm run testnet:registry.
+# DCAP_PRIVATE_KEY comes from the git-ignored .env (npm run wallet). Use a wallet made for this test only.
+name: sequent-testnet
+
+services:
+  registry-api:
+    image: ghcr.io/compellio/dcap-web:latest
+    ports:
+      - "127.0.0.1:6061:8080"
+    environment:
+      DCAP__PrivateKey: ${DCAP_PRIVATE_KEY:?Run npm run wallet first}
+      DCAP__BlockchainUrl: https://node.shadownet.etherlink.com
+      DCAP__BlockchainId: 127823
+      DCAP__UriPrefix: https://registry.example.com/
+      ASPNETCORE_ENVIRONMENT: Development
+    volumes:
+      - registry-testnet:/data
+
+volumes:
+  registry-testnet:
