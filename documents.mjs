@@ -534,7 +534,7 @@ function blobs({ grey, width }, threshold, x0, y0, x1, y1) {
   for (let y = y0; y <= y1; y++) {
     for (let x = x0; x <= x1; x++) {
       if (seen[at(x, y)] || grey[y * width + x] > threshold) continue;
-      const blob = { x0: x, y0: y, x1: x, y1: y, n: 0, seed: [x, y] };
+      const blob = { x0: x, y0: y, x1: x, y1: y, n: 0 };
       seen[at(x, y)] = 1;
       stack.push(x, y);
       while (stack.length) {
@@ -562,89 +562,22 @@ function blobs({ grey, width }, threshold, x0, y0, x1, y1) {
   return found;
 }
 
-// The pixels of one blob, and how it is shaped: the area of background it closes in (the bowl of g or q; c and
-// ç have none), whether its right side is open halfway up (c, ç) and how far below the baseline it reaches.
-function shapeOf({ grey, width }, threshold, blob, baseline, size) {
-  const across = blob.x1 - blob.x0 + 3;
-  const down = blob.y1 - blob.y0 + 3;
-  const at = (x, y) => (y - blob.y0 + 1) * across + (x - blob.x0 + 1);
-  const mine = new Uint8Array(across * down);
-  const stack = [...blob.seed];
-  mine[at(...blob.seed)] = 1;
-  while (stack.length) {
-    const y = stack.pop();
-    const x = stack.pop();
-    for (let ny = Math.max(blob.y0, y - 1); ny <= Math.min(blob.y1, y + 1); ny++) {
-      for (let nx = Math.max(blob.x0, x - 1); nx <= Math.min(blob.x1, x + 1); nx++) {
-        if (!mine[at(nx, ny)] && grey[ny * width + nx] <= threshold) {
-          mine[at(nx, ny)] = 1;
-          stack.push(nx, ny);
-        }
-      }
-    }
-  }
-  // Paper reached from outside the box (4-neighbour); what is left over is enclosed.
-  const outside = new Uint8Array(across * down);
-  outside[0] = 1;
-  stack.push(0, 0);
-  while (stack.length) {
-    const y = stack.pop();
-    const x = stack.pop();
-    for (const [nx, ny] of [
-      [x + 1, y],
-      [x - 1, y],
-      [x, y + 1],
-      [x, y - 1],
-    ]) {
-      const k = ny * across + nx;
-      if (nx < 0 || ny < 0 || nx >= across || ny >= down || outside[k] || mine[k]) continue;
-      outside[k] = 1;
-      stack.push(nx, ny);
-    }
-  }
-  let hole = 0;
-  for (let k = 0; k < mine.length; k++) if (!mine[k] && !outside[k]) hole++;
-  // Rightmost ink on the rows between 40 and 60 % of the letter's height, as a share of its width.
-  let reach = 0;
-  const top = Math.max(blob.y0, Math.round(baseline - size * 0.6));
-  const bottom = Math.min(blob.y1, Math.round(baseline - size * 0.4));
-  for (let y = top; y <= bottom; y++) {
-    for (let x = blob.x1; x > reach + blob.x0; x--) {
-      if (mine[at(x, y)]) {
-        reach = Math.max(reach, x - blob.x0);
-        break;
-      }
-    }
-  }
-  // Where the lowest ink sits across the letter: the tail of g curls to the left, the stem of q drops on the right.
-  let sum = 0;
-  let count = 0;
-  for (let y = Math.max(blob.y0, Math.round(blob.y1 - size * 0.12)); y <= blob.y1; y++) {
-    for (let x = blob.x0; x <= blob.x1; x++) {
-      if (mine[at(x, y)]) {
-        sum += x - blob.x0 + 0.5;
-        count++;
-      }
-    }
-  }
-  return {
-    tail: count ? sum / count / (blob.x1 - blob.x0 + 1) : 0.5,
-    hole: hole / (size * size),
-    reach: top <= bottom ? (reach + 1) / (blob.x1 - blob.x0 + 1) : 1,
-    depth: (blob.y1 - baseline) / size,
-  };
-}
-
-// The English model reads ë as é or e, and ç as c, g, q or ¢. Above each e, look at the ink in a window just over
-// the x-height (or cap height), cut off from the letter itself: two dots make ë, one accent stroke é. A letter read
-// as c, ç, ¢, g or q is told apart by its shape: a closed bowl is g or q, an open body is c, or ç when it hangs
-// below the baseline or has a hook under it. Returns null when the shape or the marks are unclear.
-function markedLetter(symbol, body, line) {
+// The English model reads ë as é or e and ç as c. Look at the ink in a window just above the x-height (or cap
+// height) over each e, cut off from the letter itself, and just under the baseline below each c: two dots make ë,
+// one accent stroke é, a hook under a c ç. Returns null when the marks are unclear.
+function markedLetter(symbol, line) {
   const letter = symbol.text;
   const vowel = /^[eéèêë]$/i.test(letter);
-  if (!vowel && !/^[cç¢gqCÇ]$/.test(letter)) return letter;
-  const { image, threshold, baseline, xHeight, capHeight } = line;
+  if (!vowel && !/^[cç]$/i.test(letter)) return letter;
+  const { image, threshold, ink, baseline, middle, xHeight, capHeight } = line;
   const upper = letter !== letter.toLowerCase();
+  let body = null;
+  let bestOverlap = 0;
+  for (const blob of ink) {
+    if (blob.y0 > middle || blob.y1 < middle) continue;
+    const overlap = Math.min(blob.x1, symbol.bbox.x1) - Math.max(blob.x0, symbol.bbox.x0);
+    if (overlap > bestOverlap) [body, bestOverlap] = [blob, overlap];
+  }
   if (!body) return null;
   const size = upper ? capHeight : xHeight;
   const wide = body.x1 - body.x0 + 1;
@@ -652,7 +585,7 @@ function markedLetter(symbol, body, line) {
   const right = Math.min(image.width - 1, Math.round(body.x1 + wide * 0.12));
   const smallest = Math.max(3, wide * xHeight * 0.006);
   // Blobs cut by the window's sides belong to neighbouring letters; above a vowel, so do strokes cut by its top
-  // (ascenders). Under a c a loose hook may come close to the letter, so it can touch the top.
+  // (ascenders). Under a c the hook may hang from the letter, so it can touch the top.
   const window = (top, bottom, hanging) =>
     top < bottom
       ? blobs(
@@ -679,17 +612,8 @@ function markedLetter(symbol, body, line) {
     if (mark === null) return null;
     return ((upper ? 'E' : 'e') + mark).normalize('NFC');
   }
-  const shape = shapeOf(image, threshold, body, baseline, size);
-  if (shape.reach > 0.75 && shape.hole >= 0.12) {
-    if (!/^[gq]$/.test(letter) || shape.depth < 0.22) return null;
-    return shape.tail < 0.68 ? 'g' : shape.tail > 0.8 ? 'q' : null;
-  }
-  if (shape.reach > 0.6 || shape.hole > 0.04) return null;
-  // An open body: c, or ç when the hook is joined to it (it reaches under the baseline) or stands just below.
-  let hook;
-  if (shape.depth >= 0.22) hook = true;
-  else if (shape.depth > 0.1) return null;
-  else hook = window(baseline + Math.max(1, xHeight * 0.06), baseline + xHeight * 0.45, true).length > 0;
+  const hook =
+    window(baseline + Math.max(1, xHeight * 0.06), baseline + xHeight * 0.45, true).length > 0;
   return hook ? (upper ? 'Ç' : 'ç') : upper ? 'C' : 'c';
 }
 
@@ -808,62 +732,41 @@ async function readLine(worker, crop, scale) {
   if (!read) return null;
   const threshold = otsu(image.grey);
   const ink = blobs(image, threshold, 0, 0, image.width - 1, image.height - 1);
+  const baseline = (line.baseline.y0 + line.baseline.y1) / 2;
   const lineHeight = line.bbox.y1 - line.bbox.y0;
-  const speck = lineHeight * lineHeight * 0.002;
-  const fitted = (line.baseline.y0 + line.baseline.y1) / 2;
-  const middle = fitted - lineHeight * 0.22;
-  // Letter bodies: blobs that cross the middle of the x-height. Most of them stand on the baseline.
-  const standing = ink.filter((blob) => blob.y0 <= middle && blob.y1 >= middle && blob.n >= speck);
-  const feet = standing.map((blob) => blob.y1).sort((a, b) => a - b);
-  const baseline = feet.length >= 3 ? feet[Math.floor(feet.length / 2)] : fitted;
+  const middle = baseline - lineHeight * 0.22;
   // Heights of the letter bodies standing on the baseline: the lower third are x-height letters.
-  const heights = standing
-    .filter((blob) => Math.abs(blob.y1 - baseline) <= lineHeight * 0.08)
+  const heights = ink
+    .filter(
+      (blob) =>
+        blob.y0 <= middle && blob.y1 >= middle && Math.abs(blob.y1 - baseline) <= lineHeight * 0.08,
+    )
     .map((blob) => baseline - blob.y0)
     .sort((a, b) => a - b);
   const xHeight = heights[Math.floor(heights.length * 0.35)] || lineHeight * 0.5;
   const capHeight = heights[Math.floor(heights.length * 0.9)] || lineHeight * 0.7;
-  const geometry = { image, threshold, baseline, xHeight, capHeight };
+  const geometry = { image, threshold, ink, baseline, middle, xHeight, capHeight };
   let unclear = false;
   const text = line.words
-    .map((word) => {
-      // The model's letter boxes drift by up to half a letter, so letters are matched to the word's bodies in
-      // order when the counts agree; otherwise each takes the body its box overlaps most, and a body claimed
-      // twice is unclear.
-      const own = standing
-        .filter(
-          (blob) =>
-            (blob.x0 + blob.x1) / 2 >= word.bbox.x0 - 2 && (blob.x0 + blob.x1) / 2 <= word.bbox.x1 + 2,
-        )
-        .sort((a, b) => a.x0 - b.x0);
-      const inOrder = own.length === word.symbols.length;
-      let previous = null;
-      return word.symbols
-        .map((symbol, index) => {
-          let body = inOrder ? own[index] : null;
-          if (!inOrder) {
-            let best = 0;
-            for (const blob of own) {
-              const overlap =
-                (Math.min(blob.x1, symbol.bbox.x1) - Math.max(blob.x0, symbol.bbox.x0)) /
-                (blob.x1 - blob.x0 + 1);
-              if (overlap > best) [body, best] = [blob, overlap];
-            }
-          }
-          let letter = markedLetter(symbol, body, geometry);
-          if (!inOrder && body && body === previous && letter !== symbol.text) letter = null;
-          previous = body;
+    .map((word) =>
+      word.symbols
+        .map((symbol) => {
+          const letter = markedLetter(symbol, geometry);
           if (letter === null) unclear = true;
           return letter ?? symbol.text;
         })
-        .join('');
-    })
+        .join(''),
+    )
     .join(' ');
   // Letter bodies right of the label: blobs that cross the middle of the x-height. The model sometimes drops a
   // letter (a final i after t); a read with fewer letters than the line has bodies cannot be right.
   const label = line.words.findIndex((word) => /[:;]/.test(word.text));
   const start = line.words[label + 1]?.bbox.x0 ?? Infinity;
-  const bodies = standing.filter((blob) => (blob.x0 + blob.x1) / 2 >= start - 2).length;
+  const speck = lineHeight * lineHeight * 0.002;
+  const bodies = ink.filter(
+    (blob) =>
+      blob.y0 <= middle && blob.y1 >= middle && blob.n >= speck && (blob.x0 + blob.x1) / 2 >= start - 2,
+  ).length;
   const marked = labelled(text);
   const inks = wordInks(line.words, scale);
   if (!marked || marked.key !== read.key)
